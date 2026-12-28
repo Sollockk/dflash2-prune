@@ -135,15 +135,23 @@ Raw outputs (covering `long_context`, `repetitive_boilerplate`, `code_symbols`, 
 
 ### 1. Download Pre-Pruned Weights (GitHub Release `v0.1.0`)
 
-Pre-pruned, standard `81/81`-key drop-in weights (`Muse-Glimmer-1.5-30B-DFlash2-Pruned768`, `1.59 GiB bf16`, `"intermediate_size": 768`) are attached directly to the [`v0.1.0` GitHub Release](https://github.com/Sollockk/dflash2-prune/releases/tag/v0.1.0):
+Pre-pruned, standard `81/81`-key drop-in weights (`"intermediate_size": 768`, zero custom kernels) are attached directly to the [`v0.1.0` GitHub Release](https://github.com/Sollockk/dflash2-prune/releases/tag/v0.1.0):
 
+- **For Strata (`strata-glimmer --draft`) / `llama.cpp` (`510.07 MiB` native packed `Q4_0` linears + `Q8_0` selector GGUF):**
+```bash
+curl -L -O https://github.com/Sollockk/dflash2-prune/releases/download/v0.1.0/Muse-Glimmer-1.5-30B-DFlash2-Pruned768-Q4_0-Q8_0sel.gguf
+strata-glimmer --model /path/to/Muse-Glimmer-1.5-30B.gguf \
+  --draft ./Muse-Glimmer-1.5-30B-DFlash2-Pruned768-Q4_0-Q8_0sel.gguf
+```
+
+- **For `safetensors` (`1.59 GiB bf16`) / re-quantizing locally:**
 ```bash
 mkdir -p exports/Muse-Glimmer-1.5-30B-DFlash2-Pruned768
 cd exports/Muse-Glimmer-1.5-30B-DFlash2-Pruned768
 curl -L -O https://github.com/Sollockk/dflash2-prune/releases/download/v0.1.0/config.json
 curl -L -O https://github.com/Sollockk/dflash2-prune/releases/download/v0.1.0/model.safetensors
 curl -L -O https://github.com/Sollockk/dflash2-prune/releases/download/v0.1.0/SHA256SUMS.txt
-sha256sum -c SHA256SUMS.txt
+sha256sum -c --ignore-missing SHA256SUMS.txt
 ```
 
 ### 2. Install & Run Self-Tests (CPU-Only, Zero Downloads)
@@ -163,11 +171,17 @@ python scripts/train_dflash2_prune.py \
   --calib-batches 8 --anchor-l2 0.01 --val-every 250
 ```
 
-### 4. Export Drop-In Standard `model.safetensors` + `config.json` (For `z-lab/dflash` / `vLLM` / `SGLang` / `llama.cpp`)
+### 4. Export Drop-In `model.safetensors` + GGUF (For Strata / `llama.cpp` / `z-lab/dflash` / `vLLM`)
 ```bash
 python scripts/export_safetensors.py \
   --checkpoint checkpoints/your_pruned_checkpoint.pt \
   --out-dir exports/Muse-Glimmer-1.5-30B-DFlash2-Pruned768
+
+# Convert to native packed GGUF (`q4_0_q8_sel` = 510 MiB, `q8_0`, or `bf16`)
+python scripts/export_gguf.py \
+  --model-dir exports/Muse-Glimmer-1.5-30B-DFlash2-Pruned768 \
+  --out exports/Muse-Glimmer-1.5-30B-DFlash2-Pruned768-Q4_0-Q8_0sel.gguf \
+  --quant q4_0_q8_sel
 ```
 *(Model weights are excluded via `.gitignore` and distributed as [GitHub Release assets](https://github.com/Sollockk/dflash2-prune/releases).)*
 
