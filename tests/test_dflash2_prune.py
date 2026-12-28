@@ -81,26 +81,57 @@ def test_granular_quantizers_q8_q4_q3_q2() -> None:
 
 
 def test_lossless_rejection_sampling() -> None:
+    """Verify stochastic rejection sampling matches exact target distribution (top_p=1.0, top_p=0.85, and multi-token gamma=3)."""
     torch.manual_seed(2026)
     v_full = 12
     cand_ids = torch.tensor([[[0, 2, 5, 7]]], dtype=torch.long)
     tgt_lg0 = torch.tensor([1.0, 0.9, 0.6, 0.4, 0.2, 0.8, -0.2, 0.5, 0.3, 0.1, -0.4, -0.5])
-    p0 = logits_to_probs(tgt_lg0, temperature=1.0, top_p=1.0)
-    p1 = logits_to_probs(torch.zeros(v_full), temperature=1.0, top_p=1.0)
-    tgt_probs = torch.stack([p0, p1], dim=0).unsqueeze(0)
     q_cand = torch.tensor([[[0.45, 0.25, 0.20, 0.10]]], dtype=torch.float32)
 
+    for top_p in (1.0, 0.85):
+        p0 = logits_to_probs(tgt_lg0, temperature=0.8, top_p=top_p)
+        p1 = logits_to_probs(torch.zeros(v_full), temperature=0.8, top_p=top_p)
+        tgt_probs = torch.stack([p0, p1], dim=0).unsqueeze(0)
+        gen = torch.Generator()
+        gen.manual_seed(555 if top_p == 1.0 else 777)
+        counts = torch.zeros(v_full, dtype=torch.float64)
+        n_trials = 30000
+        for _ in range(n_trials):
+            idx = int(torch.multinomial(q_cand[0, 0], 1, generator=gen).item())
+            d_tok = cand_ids[:, :, idx]
+            n_acc, bonus = dflash2_rejection_verify(d_tok, tgt_probs, q_cand, cand_ids, temperature=0.8, generator=gen)
+            counts[int(d_tok[0, 0].item()) if n_acc == 1 else bonus] += 1.0
+        tv = 0.5 * float(((counts / n_trials).float() - p0).abs().sum().item())
+        assert tv < 0.015, f"Rejection sampling TV distance too high (top_p={top_p}): {tv:.4f}"
+
+    # Multi-token (gamma=3) prefix distribution check: verify both pos 0 and conditional pos 1 match exact target
+    gamma = 3
+    v_small = 6
+    c_ids = torch.tensor([[[0, 1, 2], [1, 2, 3], [2, 3, 4]]], dtype=torch.long)
+    q_multi = torch.tensor([[[0.5, 0.3, 0.2], [0.4, 0.4, 0.2], [0.6, 0.2, 0.2]]], dtype=torch.float32)
+    p_steps = torch.stack([
+        logits_to_probs(torch.tensor([1.2, 0.4, 0.8, -0.1, 0.2, -0.5]), temperature=0.9, top_p=0.9),
+        logits_to_probs(torch.tensor([0.1, 1.1, 0.5, 0.7, -0.2, 0.0]), temperature=0.9, top_p=0.9),
+        logits_to_probs(torch.tensor([-0.3, 0.2, 1.0, 0.6, 0.9, 0.1]), temperature=0.9, top_p=0.9),
+        logits_to_probs(torch.zeros(v_small), temperature=0.9, top_p=0.9),
+    ], dim=0).unsqueeze(0)
     gen = torch.Generator()
-    gen.manual_seed(555)
-    counts = torch.zeros(v_full, dtype=torch.float64)
-    n_trials = 25000
-    for _ in range(n_trials):
-        idx = int(torch.multinomial(q_cand[0, 0], 1, generator=gen).item())
-        d_tok = cand_ids[:, :, idx]
-        n_acc, bonus = dflash2_rejection_verify(d_tok, tgt_probs, q_cand, cand_ids, temperature=1.0, generator=gen)
-        counts[int(d_tok[0, 0].item()) if n_acc == 1 else bonus] += 1.0
-    tv = 0.5 * float(((counts / n_trials).float() - p0).abs().sum().item())
-    assert tv < 0.02, f"Rejection sampling TV distance too high: {tv:.4f}"
+    gen.manual_seed(999)
+    cnt0 = torch.zeros(v_small, dtype=torch.float64)
+    cnt1_given_acc0 = torch.zeros(v_small, dtype=torch.float64)
+    n_acc0_hits = 0
+    for _ in range(30000):
+        idxs = [int(torch.multinomial(q_multi[0, j], 1, generator=gen).item()) for j in range(gamma)]
+        d_toks = torch.tensor([[c_ids[0, j, idxs[j]].item() for j in range(gamma)]], dtype=torch.long)
+        n_acc, bonus = dflash2_rejection_verify(d_toks, p_steps, q_multi, c_ids, temperature=0.9, generator=gen)
+        emitted = d_toks[0, :n_acc].tolist() + [bonus]
+        cnt0[emitted[0]] += 1.0
+        if len(emitted) >= 2:
+            cnt1_given_acc0[emitted[1]] += 1.0
+            n_acc0_hits += 1
+    tv0 = 0.5 * float(((cnt0 / 30000).float() - p_steps[0, 0]).abs().sum().item())
+    tv1 = 0.5 * float(((cnt1_given_acc0 / max(1, n_acc0_hits)).float() - p_steps[0, 1]).abs().sum().item())
+    assert tv0 < 0.015 and tv1 < 0.02, f"Multi-token rejection TV too high: tv0={tv0:.4f}, tv1={tv1:.4f}"
 
 
 def test_selftest_and_tiny_smoke() -> None:
@@ -110,7 +141,12 @@ def test_selftest_and_tiny_smoke() -> None:
     rep_b = run_tiny_dflash2_smoke(option="b", quant_mode="q4_0")
     for rep in (rep_d, rep_b):
         for r in rep["rows"]:
-            assert r["exact_verifier_parity"] == 1.0
+            if r["temperature"] <= 0.0:
+                assert r["exact_verifier_parity"] == 1.0
+                assert r["seq_match_vs_1tok_gemv"] is not None
+            else:
+                assert r["exact_verifier_parity"] is None
+                assert r["seq_match_vs_1tok_gemv"] is None
             assert r["target_shortlist_coverage"] == 1.0
     md = compare_many_reports_markdown([rep_d, rep_b], ["dense", "pruned"])
     assert "Summary Rollup" in md and "Clock Stability Audit" in render_markdown_report(rep_b)

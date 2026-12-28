@@ -504,7 +504,9 @@ def _run_spec_prompts(
         "empirical_breakeven_acc": round(empirical_breakeven_acc, 3),
         "projected_native_speedup_x": round(projected_native_speedup, 3),
         "projected_native_status": projected_status,
-        "exact_verifier_parity": round(verifier_parity_matches / max(1, verifier_parity_total), 4),
+        "exact_verifier_parity": (
+            round(verifier_parity_matches / max(1, verifier_parity_total), 4) if temperature <= 0.0 else None
+        ),
         "seq_match_vs_1tok_gemv": (
             round(exact_matches_vs_1tok / max(1, tot_tokens_checked), 4) if temperature <= 0.0 else None
         ),
@@ -759,13 +761,14 @@ def render_markdown_report(report: dict[str, Any]) -> str:
     lines.append("|---|---|---:|---:|---:|---:|---:|---|---:|---:|---:|---:|---:|---:|---:|")
     for r in rows:
         st_badge = f"**{r['status']}**" if r["status"].startswith("REGRESSION") else r["status"]
+        par_str = f"`{r['exact_verifier_parity']:.2%}`" if r.get("exact_verifier_parity") is not None else "`N/A (stoch)`"
         lines.append(
             f"| `{r['category']}` | `{r['regime']}` | `{r['K']}` | `{r['temperature']}` | "
             f"`{r['stock_tok_s']:.2f}` | `{r['spec_tok_s']:.2f}` | `{r['wall_speedup_x']:.3f}×` (`{r['wall_delta_pct']:+.1f}%`) | {st_badge} | "
             f"`{r['hbm_sweep_cut_x']:.3f}×` | `{r['mean_accepted_per_sweep']:.2f}` (`{r['empirical_breakeven_acc']:.2f}`) | "
             f"`{r['zero_accept_sweep_rate']:.1%}` | `{r['target_shortlist_coverage']:.1%}` | "
             f"`{r['draft_ms_per_sweep']:.1f} / {r['verify_ms_per_sweep']:.1f}` | "
-            f"`{r['projected_native_speedup_x']:.2f}×` | `{r['exact_verifier_parity']:.2%}` |"
+            f"`{r['projected_native_speedup_x']:.2f}×` | {par_str} |"
         )
     lines.append("")
 

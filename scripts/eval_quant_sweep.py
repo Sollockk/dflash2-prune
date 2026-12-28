@@ -72,11 +72,12 @@ def render_quant_sweep_markdown(report: dict[str, Any]) -> str:
         acc_delta = p["mean_acc_per_sweep"] - bf16_acc
         q = p["quant_info"]
         rmses = f"`{q['linear_rmse']:.4f}` / `{q['selector_rmse']:.4f}` / `{q['monarch_rmse']:.4f}`"
+        pstr = f"`{p['min_parity'] * 100:.2f}%`" if p.get("min_parity") is not None else "`N/A`"
         lines.append(
             f"| `{p['label']}` | `{q['linear_quant']}` | `{q['selector_quant']}` | `{q['monarch_quant']}` | "
             f"`{q['deployed_mib']:.1f}` | **`{p['mean_hbm_cut_x']:.3f}×`** | `{rel_hbm:.1f}%` | "
             f"`{p['mean_acc_per_sweep']:.3f}` | `{acc_delta:+.3f}` | `{p['mean_wall_speedup_x']:.3f}×` | "
-            f"`{p['regressions_wall']}/{report['n_configs']}` | `{p['min_parity'] * 100:.2f}%` | {rmses} |"
+            f"`{p['regressions_wall']}/{report['n_configs']}` | {pstr} | {rmses} |"
         )
 
     lines.extend(["", "## 2. Per-Domain HBM Sweep Cut (`T=0.0` / `T=0.7`)", ""])
@@ -179,12 +180,14 @@ def run_quant_sweep(
             mean_acc = round(statistics.mean(r["mean_accepted_per_sweep"] for r in rows), 3)
             mean_wall = round(statistics.mean(r["wall_speedup_x"] for r in rows), 3)
             reg_wall = sum(1 for r in rows if r["wall_speedup_x"] < 0.98)
-            min_par = round(min(r["exact_verifier_parity"] for r in rows), 4)
+            greedy_pars = [r["exact_verifier_parity"] for r in rows if r.get("exact_verifier_parity") is not None]
+            min_par = round(min(greedy_pars), 4) if greedy_pars else None
+            par_str = f"{min_par*100:.2f}%" if min_par is not None else "N/A"
             el_m = (time.perf_counter() - t_p0) / 60.0
             print(
                 f"  [{idx}/{len(presets)}] {label:20s} | {qinfo['deployed_mib']:6.1f} MiB | "
                 f"HBM={mean_hbm:.3f}x | acc={mean_acc:.3f} | wall={mean_wall:.3f}x | "
-                f"reg={reg_wall}/{len(rows)} | parity={min_par*100:.2f}% ({el_m:.2f}m)"
+                f"reg={reg_wall}/{len(rows)} | greedy_parity={par_str} ({el_m:.2f}m)"
             )
             preset_results.append({
                 "label": label,

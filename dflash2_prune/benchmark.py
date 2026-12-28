@@ -171,14 +171,14 @@ def _run_dflash2_prompts(
                         draft_toks_t, tgt_probs, draft_probs, draft_indices, temperature=temperature, generator=gen_rng
                     )
                     emitted = draft_toks_t[0, :n_acc].tolist() + [bonus]
-                    parity_ok = len(emitted)
                 else:
                     n_acc, bonus = dflash2_rejection_verify(
                         draft_toks_t, tgt_lg, None, None, temperature=0.0, generator=gen_rng
                     )
                     emitted = draft_toks_t[0, :n_acc].tolist() + [bonus]
                     post = tgt_lg[0].argmax(dim=-1).tolist()
-                    parity_ok = sum(1 for a, b in zip(emitted, post[: n_acc + 1]) if a == b)
+                    verifier_parity_matches += sum(1 for a, b in zip(emitted, post[: n_acc + 1]) if a == b)
+                    verifier_parity_total += len(emitted)
                 _sync(device)
                 verify_sec_acc += time.perf_counter() - tv0
 
@@ -197,8 +197,6 @@ def _run_dflash2_prompts(
                         target_emitted_total += 1
                         if short_id_set is None or tk in short_id_set:
                             target_emitted_in_shortlist += 1
-                verifier_parity_matches += parity_ok
-                verifier_parity_total += len(emitted)
                 tot_accepted += n_acc
                 tot_sweeps += 1
 
@@ -263,7 +261,9 @@ def _run_dflash2_prompts(
         "empirical_breakeven_acc": round(empirical_breakeven_acc, 3),
         "projected_native_speedup_x": round(projected_native_speedup, 3),
         "projected_native_status": classify_speedup(projected_native_speedup),
-        "exact_verifier_parity": round(verifier_parity_matches / max(1, verifier_parity_total), 4),
+        "exact_verifier_parity": (
+            round(verifier_parity_matches / max(1, verifier_parity_total), 4) if temperature <= 0.0 else None
+        ),
         "seq_match_vs_1tok_gemv": (
             round(exact_matches_vs_1tok / max(1, tot_tokens_checked), 4) if temperature <= 0.0 else None
         ),

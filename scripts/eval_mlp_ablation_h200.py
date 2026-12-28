@@ -77,16 +77,17 @@ def render_ablation_markdown(report: dict[str, Any]) -> str:
         "",
         "## 1. Overall Ablation Summary",
         "",
-        "| Config | Deployed Size (`MiB`) | Mean HBM Cut | vs `768+Monarch` | Mean Acc | Acc Delta | Mean Wall | Regressions | Parity |",
+        "| Config | Est. Packed Size (`MiB`) | Mean HBM Cut | vs `768+Monarch` | Mean Acc | Acc Delta | Mean Wall | Regressions | Greedy Parity |",
         "|---|---:|---:|---:|---:|---:|---:|---:|---:|",
     ]
     for r in rows:
         rel = (r["mean_hbm_cut_x"] / max(1e-9, ref_hbm)) * 100.0
         ad = r["mean_acc_per_sweep"] - ref_acc
+        pstr = f"`{r['min_parity'] * 100:.2f}%`" if r.get("min_parity") is not None else "`N/A`"
         lines.append(
             f"| `{r['label']}` | `{r['effective_deployed_mib']:.1f}` | **`{r['mean_hbm_cut_x']:.3f}×`** | "
             f"`{rel:.1f}%` | `{r['mean_acc_per_sweep']:.3f}` | `{ad:+.3f}` | `{r['mean_wall_speedup_x']:.3f}×` | "
-            f"`{r['regressions_wall']}/{report['n_configs']}` | `{r['min_parity'] * 100:.2f}%` |"
+            f"`{r['regressions_wall']}/{report['n_configs']}` | {pstr} |"
         )
     lines.extend(["", "## 2. Per-Domain HBM Sweep Cut (`T=0.0` / `T=0.7`)", ""])
     cats = report["categories"]
@@ -182,11 +183,13 @@ def run_ablation(
             mean_acc = round(statistics.mean(r["mean_accepted_per_sweep"] for r in rows), 3)
             mean_wall = round(statistics.mean(r["wall_speedup_x"] for r in rows), 3)
             reg = sum(1 for r in rows if r["wall_speedup_x"] < 0.98)
-            min_par = round(min(r["exact_verifier_parity"] for r in rows), 4)
+            greedy_pars = [r["exact_verifier_parity"] for r in rows if r.get("exact_verifier_parity") is not None]
+            min_par = round(min(greedy_pars), 4) if greedy_pars else None
+            par_str = f"{min_par*100:.2f}%" if min_par is not None else "N/A"
             print(
                 f"  [{idx}/{len(ABLATION_CONFIGS)}] {ac['label']:26s} | {eff_mib:6.1f} MiB | "
                 f"HBM={mean_hbm:.3f}x | acc={mean_acc:.3f} | wall={mean_wall:.3f}x | "
-                f"reg={reg}/{len(rows)} | parity={min_par*100:.2f}% ({(time.perf_counter()-tp0)/60:.2f}m)"
+                f"reg={reg}/{len(rows)} | greedy_parity={par_str} ({(time.perf_counter()-tp0)/60:.2f}m)"
             )
             out_configs.append({
                 **ac,
