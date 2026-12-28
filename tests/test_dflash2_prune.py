@@ -22,6 +22,7 @@ from dflash2_prune.model import (
     dflash2_rejection_verify,
 )
 from dflash2_prune.train import run_dflash2_selftest
+from scripts.export_gguf import export_dflash2_gguf
 from scripts.export_safetensors import export_standard_dflash2
 
 
@@ -60,6 +61,9 @@ def test_safetensors_dropin_export_roundtrip() -> None:
         assert res["dropped_monarch_tensors"] == 8  # 2 layers x 4 Monarch tensors
         assert res["intermediate_size"] == 64
         assert (out_dir / "model.safetensors").exists() and (out_dir / "config.json").exists()
+        gguf_out = Path(td) / "tiny_dflash2.gguf"
+        gres = export_dflash2_gguf(out_dir, gguf_out, quant="q4_0_q8_sel", verify=True)
+        assert gres["status"] == "OK" and gres["verified"] is True and gres["intermediate_size"] == 64
 
 
 def test_granular_quantizers_q8_q4_q3_q2() -> None:
