@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "dflash2-prune"
+version = "0.1.0"
+description = "96% MLP pruning, dual-teacher distillation, and mixed-precision quantization for DFlash 2 parallel block-diffusion speculative drafters"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "torch>=2.4",
+    "numpy>=1.24",
+    "safetensors>=0.4",
+    "datasets>=2.18",
+    "huggingface_hub>=0.24",
+    "accelerate>=0.30",
+]
+
+[tool.setuptools.packages.find]
+include = ["dflash2_prune*"]

@@ -1,0 +1,6 @@
+torch>=2.4
+numpy>=1.24
+safetensors>=0.4
+datasets>=2.18
+huggingface_hub>=0.24
+accelerate>=0.30
