@@ -1,6 +1,8 @@
-# `dflash2-prune`: 96% MLP Pruning & Mixed-Precision Quantization for DFlash 2 Drafters
+# `dflash2-prune`: 96% MLP Pruning & Mixed-Precision Quantization Study on `Muse-Glimmer-1.5-30B` DFlash 2
 
-**Shrink a `5.16 GiB` (`1.50 GiB` at `Q4+Q8`) DFlash 2 speculative drafter down to `508.6 MiB` (`Q4_0` linears + `Q8_0` selector) or `419.0 MiB` (`Q3_0` linears + `Q8_0` selector) in ~87 minutes on 1 GPU — using 100% standard SwiGLU weights (`"intermediate_size": 768`, zero custom kernels) with `100.00%` lossless verifier parity and `0 / 10` regressions.**
+**An empirical pruning and quantization study on [`meta-models/Muse-Glimmer-1.5-30B-assistant`](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B) (the official `5.16 GiB bf16` / `1.50 GiB Q4+Q8` DFlash 2 drafter): shrinking it to `508.6 MiB` (`Q4_0` linears + `Q8_0` selector) or `419.0 MiB` (`Q3_0` linears + `Q8_0` selector) in ~87 minutes on 1 GPU using 100% standard SwiGLU weights (`"intermediate_size": 768`, zero custom kernels), with `100.00%` lossless verifier parity and `0 / 10` regressions.**
+
+> **Scope & Limitations:** All results in this repository have been verified **only on `meta-models/Muse-Glimmer-1.5-30B` and its official DFlash 2 drafter (`Muse-Glimmer-1.5-30B-assistant`)**. We have **not yet tested** whether the same `96%` MLP pruning ratio or `CandidateSelector` quantization sensitivity generalizes to other target models, model scales, or DFlash 2 drafter architectures.
 
 ### At a Glance: VRAM Saved vs. Performance Retained (`Muse-Glimmer-1.5-30B`)
 
@@ -16,7 +18,7 @@
 
 ## What We Found
 
-### 1. `71.9%` of a DFlash 2 Drafter's Weights Are Over-Provisioned SwiGLU MLPs
+### 1. `71.9%` of `Muse-Glimmer-1.5-30B-assistant`'s Weights Are SwiGLU MLPs
 
 Inspecting `meta-models/Muse-Glimmer-1.5-30B-assistant` (`5.164 GiB bf16`, `81` tensors, `5` layers, `hidden_size = 6656`, `intermediate_size = 19968`, `vocab = 202,048`) shows where the footprint actually lives:
 
@@ -29,18 +31,18 @@ Inspecting `meta-models/Muse-Glimmer-1.5-30B-assistant` (`5.164 GiB bf16`, `81` 
 | `CandidateSelector` (`rank=256`, `202k` vocab) | `2 × [202048, 256]` + `[256, 6656]` | `200.6 MiB` | `3.8%` |
 | **Total Drafter (`model.safetensors`)** | *(shares target's `721 MiB Q4_0` `lm_head`)* | **`5,287.3 MiB` (`5.16 GiB`)** | **`100.0%`** |
 
-Because a speculative drafter reads 5-tap hidden states straight from the frozen 30B target (`L1, L13, L25, L37, L49`) and shares its `lm_head`, it does **not** need `19,968` MLP neurons to store world knowledge:
+Because this drafter reads 5-tap hidden states straight from the frozen 30B target (`L1, L13, L25, L37, L49`) and shares its `lm_head`, it did **not** need `19,968` MLP neurons in our tests:
 
 - **Pruning `96.2%` of MLP width (`19,968 → 768`, leaving just `41.1 MiB Q4_0` across all 5 layers)** via activation-weighted neuron selection + multi-anchor dual-teacher distillation (`3,000` steps / `11.52M` masked tokens, `~87 min` on 1× H200) retains **`86.1%` of HBM sweep cut (`91.4%` net bandwidth-adjusted speed)** across 5 unseen external benchmarks (`15,360` generated tokens/model, `0/10` regressions).
 - **The surviving `41.1 MiB` (`r = 768`) SwiGLU MLP is essential, not redundant:** Zeroing those last `768` neurons crashes mean acceptance by **`-84.9%`** (`1.957 → 0.295`), cuts HBM speedup from `2.942×` to `1.293×`, and causes **`8 / 10` wall-clock regressions** (`0.943×`).
 - **100% drop-in standard DFlash 2 architecture:** Exported weights match all **`81 / 81`** standard tensor keys with `"intermediate_size": 768` and zero custom kernels — directly usable in `z-lab/dflash`, `vLLM`, `SGLang`, and `llama.cpp`.
 
-### 2. Mixed-Precision Quantization Law: `CandidateSelector` Must Stay `Q8_0`, While All Linears Quantize to `Q4_0` / `Q3_0`
+### 2. Mixed-Precision Quantization Findings (on `Muse-Glimmer-1.5-30B-assistant`)
 
-- **Every dense linear layer** (`fc`, GQA attention, conv projections, pruned `768`-wide SwiGLU) quantizes cleanly to **`Q4_0`** and even **`Q3_0`**:
+- **Dense linear layers** (`fc`, GQA attention, conv projections, pruned `768`-wide SwiGLU) quantized cleanly to **`Q4_0`** and **`Q3_0`**:
   - **`Q4_0` linears + `Q8_0` `CandidateSelector` (`508.6 MiB`):** **`2.942×`** HBM cut, **`1.957`** mean accepted tokens/sweep, **`2.109×`** eager wall speedup, `0/10` regressions.
-  - **`Q3_0` linears + `Q8_0` `CandidateSelector` (`419.0 MiB` — `12.6×` smaller than `bf16`, `3.7×` smaller than `1.55 GiB Q4_0`):** **`2.866×`** HBM cut, **`1.882`** mean accepted tokens/sweep, **`2.081×`** eager wall speedup, `0/10` regressions.
-- **Do NOT quantize `CandidateSelector` to `Q4_0`:** Quantizing its rank-256 vocabulary codebooks (`[202048, 256]`) to `Q4_0` spikes codebook RMSE **`16×`** (`0.0066 → 0.1049`) and loses **`-11.7%` of HBM speedup** just to save `49 MiB` (`~4 KiB` read per sweep). Keeping `CandidateSelector` in **`Q8_0`** (`99 MiB`) preserves **`95.8%+`** of full `bf16` acceptance.
+  - **`Q3_0` linears + `Q8_0` `CandidateSelector` (`419.0 MiB` — `12.6×` smaller than `bf16`, `3.7×` smaller than `1.50 GiB` official `Q4+Q8`):** **`2.866×`** HBM cut, **`1.882`** mean accepted tokens/sweep, **`2.081×`** eager wall speedup, `0/10` regressions.
+- **`CandidateSelector` was sensitive to `Q4_0`:** Quantizing its rank-256 vocabulary codebooks (`[202048, 256]`) to `Q4_0` spiked codebook RMSE **`16×`** (`0.0066 → 0.1049`) and lost **`-11.7%` of HBM speedup** just to save `49 MiB` (`~4 KiB` read per sweep). Keeping `CandidateSelector` in **`Q8_0`** (`104.8 MiB`) preserved **`95.8%+`** of full `bf16` acceptance.
 
 ---
 
@@ -129,7 +131,7 @@ pip install -r requirements.txt
 CUDA_VISIBLE_DEVICES="" python tests/test_dflash2_prune.py
 ```
 
-### 2. Prune & Distill Any DFlash 2 Drafter (`intermediate_size = 768`, Pure Standard SwiGLU)
+### 2. Reproduce Pruning & Distillation on `Muse-Glimmer-1.5-30B-assistant` (`intermediate_size = 768`)
 ```bash
 python scripts/train_dflash2_prune.py \
   --model-dir /path/to/meta-models__Muse-Glimmer-1.5-30B \
