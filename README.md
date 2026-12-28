@@ -125,13 +125,26 @@ Raw outputs (covering `long_context`, `repetitive_boilerplate`, `code_symbols`, 
 
 ## Quickstart
 
-### 1. Install & Run Self-Tests (CPU-Only, Zero Downloads)
+### 1. Download Pre-Pruned Weights (GitHub Release `v0.1.0`)
+
+Pre-pruned, standard `81/81`-key drop-in weights (`Muse-Glimmer-1.5-30B-DFlash2-Pruned768`, `1.59 GiB bf16`, `"intermediate_size": 768`) are attached directly to the [`v0.1.0` GitHub Release](https://github.com/Sollockk/dflash2-prune/releases/tag/v0.1.0):
+
+```bash
+mkdir -p exports/Muse-Glimmer-1.5-30B-DFlash2-Pruned768
+cd exports/Muse-Glimmer-1.5-30B-DFlash2-Pruned768
+curl -L -O https://github.com/Sollockk/dflash2-prune/releases/download/v0.1.0/config.json
+curl -L -O https://github.com/Sollockk/dflash2-prune/releases/download/v0.1.0/model.safetensors
+curl -L -O https://github.com/Sollockk/dflash2-prune/releases/download/v0.1.0/SHA256SUMS.txt
+sha256sum -c SHA256SUMS.txt
+```
+
+### 2. Install & Run Self-Tests (CPU-Only, Zero Downloads)
 ```bash
 pip install -r requirements.txt
 CUDA_VISIBLE_DEVICES="" python tests/test_dflash2_prune.py
 ```
 
-### 2. Reproduce Pruning & Distillation on `Muse-Glimmer-1.5-30B-assistant` (`intermediate_size = 768`)
+### 3. Reproduce Pruning & Distillation on `Muse-Glimmer-1.5-30B-assistant` (`intermediate_size = 768`)
 ```bash
 python scripts/train_dflash2_prune.py \
   --model-dir /path/to/meta-models__Muse-Glimmer-1.5-30B \
@@ -142,15 +155,15 @@ python scripts/train_dflash2_prune.py \
   --calib-batches 8 --anchor-l2 0.01 --val-every 250
 ```
 
-### 3. Export Drop-In Standard `model.safetensors` + `config.json` (For Hugging Face / `vLLM` / `SGLang` / `llama.cpp`)
+### 4. Export Drop-In Standard `model.safetensors` + `config.json` (For `z-lab/dflash` / `vLLM` / `SGLang` / `llama.cpp`)
 ```bash
 python scripts/export_safetensors.py \
   --checkpoint checkpoints/your_pruned_checkpoint.pt \
   --out-dir exports/Muse-Glimmer-1.5-30B-DFlash2-Pruned768
 ```
-*(Model weights are excluded via `.gitignore` — host exported `model.safetensors` / GGUF weights on Hugging Face Hub rather than GitHub.)*
+*(Model weights are excluded via `.gitignore` and distributed as [GitHub Release assets](https://github.com/Sollockk/dflash2-prune/releases).)*
 
-### 4. Reproduce the Verification Suite (Wide 5-Domain Benchmark & Quantization Sweep)
+### 5. Reproduce the Verification Suite (Wide 5-Domain Benchmark & Quantization Sweep)
 ```bash
 # 5-domain unseen external benchmark (HumanEval, GSM8K, UltraChat test, MiniPile test, OASST2 multilingual)
 python scripts/benchmark_dflash2.py \
